@@ -1,0 +1,10 @@
+[Unit]
+Description=Kuorun client limits every minute %i
+
+[Timer]
+OnCalendar=minutely
+RandomizedDelaySec=20
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

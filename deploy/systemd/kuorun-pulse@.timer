@@ -1,0 +1,10 @@
+[Unit]
+Description=Kuorun status report every minute %i
+
+[Timer]
+OnCalendar=minutely
+RandomizedDelaySec=10
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

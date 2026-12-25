@@ -1,0 +1,144 @@
+package witness
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"golang.org/x/mod/sumdb/note"
+
+	"kuo.run/witness/internal/custody"
+)
+
+// fault is a reason to stop signing. All of them are retried but the last,
+// because a full disk, an unreachable key service or a clock can recover
+// without the operator. Contradictory evidence stays closed until someone
+// investigates.
+type fault int
+
+const (
+	healthy fault = iota
+	storageFault
+	custodyFault
+	clockFault
+	integrityFault
+)
+
+var faultNames = [...]string{"none", "storage", "custody", "clock", "integrity"}
+
+const (
+	firstRetry = time.Second
+	lastRetry  = 30 * time.Second
+)
+
+func classify(err error) fault {
+	switch {
+	case errors.Is(err, errIntegrity), errors.Is(err, custody.ErrMismatch):
+		return integrityFault
+	case errors.Is(err, custody.ErrUnreachable):
+		return custodyFault
+	case errors.Is(err, custody.ErrClock):
+		return clockFault
+	}
+	return storageFault
+}
+
+// breaker remembers the current fault and when to retry it.
+type breaker struct {
+	mu         sync.Mutex
+	current    fault
+	retry      time.Time
+	delay      time.Duration
+	totals     [len(faultNames)]uint64
+	recoveries uint64
+}
+
+func (b *breaker) trip(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	kind := classify(err)
+	if b.current == integrityFault {
+		return
+	}
+	if b.current != kind {
+		b.totals[kind]++
+		slog.Error("signing stopped", "fault", faultNames[kind], "error", err)
+	}
+	b.current = kind
+	b.delay = min(max(2*b.delay, firstRetry), lastRetry)
+	b.retry = time.Now().Add(b.delay)
+}
+
+func (b *breaker) kind() fault {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.current
+}
+
+// due returns the fault to retry, or healthy when there is nothing to do yet.
+func (b *breaker) due() fault {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.current == integrityFault || time.Now().Before(b.retry) {
+		return healthy
+	}
+	return b.current
+}
+
+// wait is how long a client should wait before it tries again.
+func (b *breaker) wait() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.current == integrityFault {
+		return lastRetry
+	}
+	return max(firstRetry, time.Until(b.retry))
+}
+
+func (b *breaker) recovered() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	slog.Info("signing resumed", "fault", faultNames[b.current])
+	b.current = healthy
+	b.recoveries++
+}
+
+// succeeded resets the delay. It only happens after a complete update.
+func (b *breaker) succeeded() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.delay = 0
+}
+
+func (b *breaker) writeMetrics(w io.Writer) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for kind := storageFault; kind <= integrityFault; kind++ {
+		active := 0
+		if b.current == kind {
+			active = 1
+		}
+		fmt.Fprintf(w, "kuorun_fault{kind=\"%s\"} %d\nkuorun_faults_total{kind=\"%s\"} %d\n", faultNames[kind], active, faultNames[kind], b.totals[kind])
+	}
+	fmt.Fprintf(w, "kuorun_recoveries_total %d\n", b.recoveries)
+}
+
+// watchedSigner records a failure of an external key while the state is still
+// held. The protocol library may turn it into a generic error. What the key
+// service refuses for one message says nothing about the next one.
+type watchedSigner struct {
+	note.Signer
+	breaker *breaker
+}
+
+func (s watchedSigner) Sign(msg []byte) ([]byte, error) {
+	signature, err := s.Signer.Sign(msg)
+	if errors.Is(err, custody.ErrUnreachable) || errors.Is(err, custody.ErrMismatch) || errors.Is(err, custody.ErrClock) {
+		s.breaker.trip(err)
+		return nil, errUnavailable
+	}
+	return signature, err
+}

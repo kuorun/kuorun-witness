@@ -1,0 +1,13 @@
+*
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!go.mod
+!go.sum
+!LICENSE*
+!NOTICE
+!THIRD_PARTY_LICENSES
+**/*_test.go
+**/testdata
+internal/testkit

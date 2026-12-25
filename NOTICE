@@ -1,0 +1,9 @@
+Kuorun witness
+Copyright 2026 The Kuorun authors
+
+This product includes software developed by the transparency.dev authors
+(https://github.com/transparency-dev/witness), licensed under the Apache
+License, Version 2.0. A copy is in LICENSE.transparency-dev.
+
+THIRD_PARTY_LICENSES has the licences and notices of every module that is
+linked into the kuorun binary.

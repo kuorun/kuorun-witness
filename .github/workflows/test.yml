@@ -1,0 +1,30 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.26.12'
+      - name: Formatting and module files
+        run: |
+          test -z "$(gofmt -l .)"
+          go mod tidy -diff
+          go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - name: Tests of the protocol library at the pinned version
+        run: go test -count=1 github.com/transparency-dev/witness/witness
+      - name: Third-party licences
+        run: sh scripts/licenses.sh | diff THIRD_PARTY_LICENSES -
+      - run: docker build -t kuorun .
