@@ -19,7 +19,8 @@ import (
 type S3 struct {
 	Client *s3.Client
 
-	Down     atomic.Bool // Nothing answers.
+	Down     atomic.Bool // The connection breaks.
+	Silent   atomic.Bool // No answer arrives before the client gives up.
 	ReadOnly atomic.Bool // Writes are refused.
 	Deaf     atomic.Bool // Writes are done and their answers are lost.
 	Writes   atomic.Int64
@@ -56,6 +57,10 @@ func (s *S3) Objects() map[string][]byte {
 func (s *S3) answer(r *http.Request) (*http.Response, error) {
 	if s.Down.Load() {
 		return nil, io.ErrUnexpectedEOF
+	}
+	if s.Silent.Load() {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 
 	"kuo.run/witness/internal/config"
 	"kuo.run/witness/internal/counter"
+	"kuo.run/witness/internal/custody"
 	"kuo.run/witness/internal/testkit"
 )
 
@@ -263,6 +264,15 @@ func TestLimitPassesWhileSigning(t *testing.T) {
 	if err == nil || !maps.Equal(before, files(t, root)) {
 		t.Fatal("stored a cosignature after the limit", err)
 	}
+
+	// From then on the keys are not even asked.
+	w.breaker.recovered(w.breaker.trips)
+	if err := w.main.update(context.Background(), func([]byte) ([]byte, error) {
+		t.Error("asked the keys after the limit")
+		return cosigned, nil
+	}); err == nil {
+		t.Fatal("updated after the limit")
+	}
 }
 
 // A number left halfway by an outage is also in the copies made meanwhile.
@@ -298,6 +308,10 @@ func TestCopyMadeDuringAnOutage(t *testing.T) {
 type line struct {
 	counter.Place
 	cut atomic.Bool
+	// held stops the next write until the channel of the test closes. asked says
+	// that the write is waiting.
+	held  atomic.Pointer[chan struct{}]
+	asked chan struct{}
 }
 
 var errCut = errors.New("no route to the place outside")
@@ -310,10 +324,200 @@ func (l *line) Read(ctx context.Context) (string, string, error) {
 }
 
 func (l *line) Write(ctx context.Context, value, version string) (string, error) {
+	if held := l.held.Load(); held != nil {
+		l.asked <- struct{}{}
+		<-*held
+	}
 	if l.cut.Load() {
 		return "", errCut
 	}
 	return l.Place.Write(ctx, value, version)
+}
+
+// hold makes the next advance wait for an answer that does not arrive. The
+// functions let it go and return what the advance said.
+func hold(t *testing.T, w *Witness, l *line) (release func() error) {
+	t.Helper()
+	held := make(chan struct{})
+	l.asked = make(chan struct{})
+	l.held.Store(&held)
+	ended := make(chan error, 1)
+	go func() { ended <- w.outside.advance(context.Background()) }()
+	<-l.asked
+	l.held.Store(nil)
+	return func() error { close(held); return <-ended }
+}
+
+// retry asks for an attempt to recover without waiting for its delay.
+func retry(w *Witness) bool {
+	w.breaker.mu.Lock()
+	w.breaker.retry = time.Time{}
+	w.breaker.mu.Unlock()
+	return w.available()
+}
+
+// A request without an answer covers nothing. The limit goes on meanwhile.
+func TestLimitPassesDuringARequest(t *testing.T) {
+	log, first, way, _ := twins(t)
+	if code := testkit.Post(first, again(log, 0)).Code; code != 200 {
+		t.Fatal(code)
+	}
+	first.outside.signed(time.Now().Add(-countLimit + 300*time.Millisecond))
+	release := hold(t, first, way)
+	if first.outside.behind(time.Now()) < countLimit-time.Second {
+		t.Error("the request made the first cosignature younger")
+	}
+	testkit.Eventually(t, "the limit", func() bool { return first.outside.behind(time.Now()) >= countLimit })
+	before := files(t, first.root)
+	for range 5 {
+		if code := testkit.Post(first, grown(log, 1)).Code; code != 503 {
+			t.Fatal("signed after the limit while a request had no answer", code)
+		}
+		// Nor does an attempt to recover open it.
+		retry(first)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if after := files(t, first.root); after["/state/latest"] != before["/state/latest"] {
+		t.Fatal("stored a checkpoint after the limit")
+	}
+	way.cut.Store(true)
+	if err := release(); err == nil {
+		t.Fatal("advanced without an answer")
+	}
+	if first.outside.behind(time.Now()) < countLimit || retry(first) {
+		t.Fatal("a failed request covered something")
+	}
+	way.cut.Store(false)
+	advance(t, first)
+	testkit.Eventually(t, "signing again", func() bool { return retry(first) })
+	if code := testkit.Post(first, grown(log, 1)).Code; code != 200 {
+		t.Fatal(code)
+	}
+}
+
+// The client of the place gives up in the end, and meanwhile nothing is signed.
+func TestPlaceOutsideIsSilent(t *testing.T) {
+	log, root, _ := install(t)
+	remote := testkit.NewS3()
+	w := testkit.Must(counted(t, root, remote))
+	if code := testkit.Post(w, log.First()).Code; code != 200 {
+		t.Fatal(code)
+	}
+	interval, answer := countEvery, countWait
+	countEvery, countWait = time.Millisecond, 50*time.Millisecond
+	defer func() { countEvery, countWait = interval, answer }()
+	w.outside.signed(time.Now().Add(-countLimit))
+	remote.Silent.Store(true)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { defer close(ended); w.advanceCounter(ctx) }()
+	defer func() { stop(); <-ended }()
+	// Several requests begin and end without an answer.
+	for end := time.Now().Add(400 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if retry(w) {
+			t.Fatal("recovered without an answer")
+		}
+		if code := testkit.Post(w, grown(log, 1)).Code; code != 503 {
+			t.Fatal("signed without an answer", code)
+		}
+	}
+	remote.Silent.Store(false)
+	testkit.Eventually(t, "signing again", func() bool { return retry(w) })
+	if code := testkit.Post(w, grown(log, 1)).Code; code != 200 {
+		t.Fatal(code)
+	}
+}
+
+// The witness has to stop while a cosignature is being stored. It stays on the
+// disk and does not leave.
+func TestStopWhileStoring(t *testing.T) {
+	for name, stop := range map[string]func(*Witness){
+		"integrity": func(w *Witness) { w.breaker.trip(errIntegrity) },
+		"limit":     func(w *Witness) { w.outside.signed(time.Now().Add(-countLimit)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			log, first, _, _ := twins(t)
+			persist := first.persist
+			first.persist = func(path string, data []byte) error {
+				if strings.HasSuffix(path, "head") {
+					stop(first)
+				}
+				return persist(path, data)
+			}
+			r := testkit.Post(first, grown(log, 1))
+			if r.Code != 503 || strings.Contains(r.Body.String(), "—") {
+				t.Fatal("the cosignature left", r.Code)
+			}
+			if size := first.main.treeSize.Load(); size != 2 {
+				t.Fatal("size", size)
+			}
+		})
+	}
+}
+
+// What is signed while the number travels is not in the number.
+func TestSignedDuringARequest(t *testing.T) {
+	log, first, way, _ := twins(t)
+	if code := testkit.Post(first, again(log, 0)).Code; code != 200 {
+		t.Fatal(code)
+	}
+	first.outside.signed(time.Now().Add(-time.Minute))
+	release := hold(t, first, way)
+	if code := testkit.Post(first, grown(log, 1)).Code; code != 200 {
+		t.Fatal(code)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if behind := first.outside.behind(time.Now()); behind == 0 || behind > 10*time.Second {
+		t.Fatal("behind", behind)
+	}
+	advance(t, first)
+	if first.outside.behind(time.Now()) != 0 {
+		t.Fatal("not covered")
+	}
+}
+
+// Another fault can arrive while the witness recovers from one. It stays, and
+// evidence that does not match stays for good.
+func TestFaultDuringARecovery(t *testing.T) {
+	for name, meanwhile := range map[string]error{"integrity": errIntegrity, "custody": custody.ErrUnreachable, "counter": errUncovered} {
+		t.Run(name, func(t *testing.T) {
+			log, first, _, _ := twins(t)
+			writing, goOn := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			persist := first.persist
+			first.persist = func(path string, data []byte) error {
+				once.Do(func() { close(writing); <-goOn })
+				return persist(path, data)
+			}
+			first.breaker.trip(errUncovered)
+			retry(first)
+			<-writing
+			first.breaker.trip(meanwhile)
+			close(goOn)
+			// The attempt ends when it gives the updates back.
+			first.updates.Lock()
+			first.updates.Unlock()
+			if kind := first.breaker.kind(); faultNames[kind] != name {
+				t.Fatal("the recovery left", faultNames[kind])
+			}
+			if code := testkit.Post(first, grown(log, 1)).Code; code != 503 {
+				t.Fatal("signed", code)
+			}
+			recovered := func() bool { return retry(first) }
+			if name != "integrity" {
+				testkit.Eventually(t, "recovery", recovered)
+				return
+			}
+			for range 20 {
+				if recovered() {
+					t.Fatal("a recovery cleared the integrity fault")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
 }
 
 // twins returns a host in service and a copy of its volumes on another host,

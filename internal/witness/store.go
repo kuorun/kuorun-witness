@@ -284,6 +284,11 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 	if s.breaker.kind() != healthy || s.closed.Load() {
 		return errUnavailable
 	}
+	// Before the keys sign. It is asked again before the cosignature is stored.
+	if err := s.outside.check(); err != nil {
+		s.breaker.trip(err)
+		return errUnavailable
+	}
 	start := time.Now()
 	accepted, err := s.read()
 	if err != nil {
@@ -342,6 +347,15 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 	s.breaker.succeeded()
 	if s.updated != nil {
 		s.updated(start)
+	}
+	// What was stored stays, as when the process ends here. The cosignature does
+	// not leave if the witness had to stop meanwhile.
+	if s.breaker.kind() == integrityFault {
+		return errUnavailable
+	}
+	if err := s.outside.check(); err != nil {
+		s.breaker.trip(err)
+		return errUnavailable
 	}
 	return nil
 }

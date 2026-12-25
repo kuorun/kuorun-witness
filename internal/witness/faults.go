@@ -56,6 +56,7 @@ type breaker struct {
 	retry      time.Time
 	delay      time.Duration
 	totals     [len(faultNames)]uint64
+	trips      uint64 // Also those that change nothing.
 	recoveries uint64
 }
 
@@ -63,6 +64,7 @@ func (b *breaker) trip(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	kind := classify(err)
+	b.trips++
 	if b.current == integrityFault {
 		return
 	}
@@ -81,14 +83,15 @@ func (b *breaker) kind() fault {
 	return b.current
 }
 
-// due returns the fault to retry, or healthy when there is nothing to do yet.
-func (b *breaker) due() fault {
+// due returns the fault to retry, or healthy when there is nothing to do yet,
+// and what recovered needs to know which one it was.
+func (b *breaker) due() (kind fault, trips uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.current == integrityFault || time.Now().Before(b.retry) {
-		return healthy
+		return healthy, b.trips
 	}
-	return b.current
+	return b.current, b.trips
 }
 
 // wait is how long a client should wait before it tries again.
@@ -101,9 +104,14 @@ func (b *breaker) wait() time.Duration {
 	return max(firstRetry, time.Until(b.retry))
 }
 
-func (b *breaker) recovered() {
+// recovered ends the fault that an attempt repaired. One that arrived during the
+// attempt was not part of it and stays, even if it is of the same kind.
+func (b *breaker) recovered(trips uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.trips != trips || b.current == integrityFault {
+		return
+	}
 	slog.Info("signing resumed", "fault", faultNames[b.current])
 	b.current = healthy
 	b.recoveries++

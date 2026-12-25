@@ -213,7 +213,7 @@ A witness in a fault keeps answering probes and stops signing.
 | `storage` | The volume is full or returns errors | Free space or repair it. The witness recovers without a restart |
 | `custody` | AWS KMS does not answer or a permission was removed | Restore access. The witness recovers without a restart |
 | `clock` | The clock and AWS KMS differ by more than a minute | Synchronize the clock. The witness recovers without a restart |
-| `counter` | The place of the [outside counter](configuration.md#outside-counter) has not answered for five minutes | Restore it. The witness recovers without a restart |
+| `counter` | The [outside counter](configuration.md#outside-counter) has not confirmed an advance within the five minutes | Restore its place or the access. The witness recovers without a restart |
 | `integrity` | The state and its marker differ, both went back while the witness was running, the outside counter belongs to other volumes, or KMS answered with another key | Keep both volumes as they are and follow [recovery](#recovery) |
 
 ### The clock is late

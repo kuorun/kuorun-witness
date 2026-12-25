@@ -137,11 +137,13 @@ RequiresMountsFor=/mnt/elsewhere
 ReadWritePaths=/mnt/elsewhere
 ```
 
-The number advances once a minute while there are new cosignatures. Volumes restored to a moment after its last advance cannot be told from the last ones, so what such a restore can hide is about one minute in normal operation.
+The witness tries to advance the number once a minute while there are new cosignatures. A number covers what was stored before it left, and only once the place has confirmed it. Volumes restored to a moment after the last confirmed advance cannot be told from the last ones.
 
-While the place does not answer, `kuorun_counter_behind_seconds` grows and the witness continues for five minutes at most, counted from the first cosignature that the number does not cover. Then it stops signing with the fault `counter`, and it signs again by itself when the number advances. Five minutes of signing is therefore the most that a restore can hide, however long the outage lasts. The witness does not start without the place.
+**The allowance.** From the start of the first update that no confirmed number covers, the witness signs for five minutes at most. A request without an answer does not extend it. Then it stops with the fault `counter` and signs again by itself when an advance is confirmed. The cosignatures made in that time are the most that a restore can hide. With a place that answers there is usually about a minute of them, but only the five minutes are a limit.
 
-A copy of the volumes that is put into service on another host moves the number, and the first host stops at its next advance: about a minute after its next cosignature, and five at most when it cannot reach the place. Until then both can sign, so stop the first host before you start the other one. When several copies start at once, only one of them does.
+**Moving to another host.** A copy of the volumes put into service on another host moves the number, and the first host stops at its next attempt to advance. The allowance does not start with the move. A first host that was idle starts it with its next cosignature, whenever that is, and until it stops both can sign. Always stop the first host before you start the other one. When several copies start at once, only one of them does.
+
+The witness does not start without the place. `kuorun_counter_behind_seconds` is the age of the first update without cover.
 
 Witnesses that share one place stop together when it fails. Use different ones for the witnesses that a client needs at the same time.
 

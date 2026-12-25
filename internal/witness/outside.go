@@ -23,22 +23,27 @@ import (
 // told from the last ones.
 var countEvery = time.Minute
 
-// countLimit is how long the witness signs without advancing the number. It
-// bounds what such a restore can hide when the place outside does not answer.
-// Several intervals fit in it, so that a short failure stops nobody.
+// countLimit is how long the witness signs from the start of the first update
+// that no confirmed number covers. It bounds what such a restore can hide when
+// the place outside does not answer. Several intervals fit in it, so that a short
+// failure stops nobody.
 var countLimit = 5 * time.Minute
 
 // countWait is what the place outside has to answer.
-const countWait = 10 * time.Second
+var countWait = 10 * time.Second
 
 // outside is the counter that shows whether the volumes are the last ones. Its
 // methods do nothing without one.
 type outside struct {
 	*counter.Counter
 	mu sync.Mutex
-	// since is when the first update that the number does not cover yet began, or
-	// zero.
+	// since is when the first update that no confirmed number covers began, or
+	// zero. A number that is still travelling covers nothing, so it only changes
+	// with the answer.
 	since time.Time
+	// later is the same for the updates stored since the number that travels was
+	// chosen, which cannot cover them.
+	later time.Time
 }
 
 // errUncovered stops the witness until the number advances.
@@ -100,18 +105,31 @@ func (o *outside) signed(began time.Time) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.since.IsZero() || began.Before(o.since) {
-		o.since = began
-	}
+	o.since = earliest(o.since, began)
+	o.later = earliest(o.later, began)
 }
 
-// take returns since when there is something to cover, and forgets it.
-func (o *outside) take() time.Time {
+func earliest(a, b time.Time) time.Time {
+	if a.IsZero() || b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// depart reports whether there is something to cover. What is stored from here
+// on is not in the number that leaves now.
+func (o *outside) depart() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	since := o.since
-	o.since = time.Time{}
-	return since
+	o.later = time.Time{}
+	return !o.since.IsZero()
+}
+
+// arrived notes that the number that left last is confirmed.
+func (o *outside) arrived() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.since = o.later
 }
 
 // behind is how long ago the first cosignature without cover was made. A clock
@@ -138,17 +156,16 @@ func (o *outside) check() error {
 
 // advance covers the cosignatures made until now.
 func (o *outside) advance(ctx context.Context) error {
-	since := o.take()
-	if since.IsZero() {
+	if !o.depart() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, countWait)
 	defer cancel()
-	err := o.Advance(ctx)
-	if err != nil {
-		o.signed(since)
+	if err := o.Advance(ctx); err != nil {
+		return continuity(err)
 	}
-	return continuity(err)
+	o.arrived()
+	return nil
 }
 
 func (o *outside) writeMetrics(out io.Writer, now time.Time) {

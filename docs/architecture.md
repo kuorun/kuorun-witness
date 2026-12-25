@@ -38,7 +38,7 @@ An older state never matches, because `guard/next` only authorizes the replaceme
 
 While it runs it also remembers the marker of its last checkpoint. If both volumes go back together, for example with a snapshot of a virtual machine that restores only its disks, they match each other but not the process, which stops signing.
 
-Two volumes that went back together while the witness was stopped also match each other. The [outside counter](configuration.md#outside-counter) is for that case. It is a number with a random part, written in `guard` and in another place, and the witness advances both when it starts and once a minute while it signs. Every step goes to `guard` first and outside second, and only replaces the previous number, so an interruption between the two is completed at the next start and two copies of the volumes can never advance the same number. A number that was left halfway is also in the copies made since then, so the witness sends another one after it. When the number has not covered a cosignature for five minutes the witness stops signing until it advances.
+Two volumes that went back together while the witness was stopped also match each other. The [outside counter](configuration.md#outside-counter) is for that case. It is a number with a random part, written in `guard` and in another place, and the witness advances both when it starts and once a minute while it signs. Every step goes to `guard` first and outside second, and only replaces the previous number, so an interruption between the two is completed at the next start and two copies of the volumes can never advance the same number. A number that was left halfway is also in the copies made since then, so the witness sends another one after it. Five minutes after the start of the first update that no confirmed number covers, the witness stops signing until an advance is confirmed. An advance that waits for its answer changes nothing, and what is stored meanwhile belongs to the next one.
 
 A lock file in `guard` admits a single writer. It prevents two processes on the same volumes. It cannot prevent a copy of the keys on another host. A copy of the volumes stops at the counter.
 
@@ -62,10 +62,10 @@ A fault stops signing without stopping the process. Probes and metrics keep answ
 |---|---|---|
 | `storage` | Full disk, I/O errors | Automatic. Retries after 1 to 30 seconds, verifies the state again and completes a write on both volumes |
 | `custody` | The key service does not answer | Automatic. The same, and both keys must complete a test signature |
-| `counter` | The outside counter has not advanced for five minutes with cosignatures to cover | Automatic, when the number advances |
+| `counter` | Five minutes since the start of the first update that no confirmed number covers | Automatic, when an advance is confirmed |
 | `integrity` | Marker and state of the main log differ or went back, an outside counter of other volumes, an invalid stored signature, or a key service that answers with another key | None. Someone has to investigate and restart the process, which repeats every check |
 
-An integrity fault is never replaced by a later one. Restoring the original file does not clear it either.
+An attempt to recover ends only the fault that it repaired. One that arrives meanwhile stays. An integrity fault is never replaced by a later one or cleared by a recovery. Restoring the original file does not clear it either.
 
 A disk that blocks instead of failing is reported after ten seconds. Probes never wait for the operation in progress, and answer 503 when the disk does not let them read either. The systemd watchdog restarts a process that no longer advances.
 

@@ -312,13 +312,13 @@ func (w *writer) available() bool {
 		}
 		w.breaker.trip(err)
 	}
-	if w.breaker.due() != healthy && w.updates.TryLock() {
+	if kind, _ := w.breaker.due(); kind != healthy && w.updates.TryLock() {
 		w.busy.begin(nil)
 		go func() {
 			defer w.updates.Unlock()
 			defer w.busy.end(nil)
 			// Another attempt can have ended since the question above.
-			kind := w.breaker.due()
+			kind, trips := w.breaker.due()
 			if kind == healthy {
 				return
 			}
@@ -326,7 +326,7 @@ func (w *writer) available() bool {
 				w.breaker.trip(err)
 				return
 			}
-			w.breaker.recovered()
+			w.breaker.recovered(trips)
 		}()
 	}
 	return false

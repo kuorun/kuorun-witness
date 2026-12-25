@@ -76,9 +76,9 @@ func TestRandomFaults(t *testing.T) {
 	if os.Getenv("KUO_SOAK") == "1" {
 		duration = 5 * time.Minute
 	}
-	interval, limit := countEvery, countLimit
+	interval, limit, answer := countEvery, countLimit, countWait
 	countEvery, countLimit = 2*time.Millisecond, 8*time.Millisecond
-	defer func() { countEvery, countLimit = interval, limit }()
+	defer func() { countEvery, countLimit, countWait = interval, limit, answer }()
 	d := testkit.Config().Deployment
 	remote, bucket, root := testkit.NewKMS(t), testkit.NewS3(), t.TempDir()
 	logs := make([]*growingLog, 6)
@@ -105,6 +105,7 @@ func TestRandomFaults(t *testing.T) {
 	var late atomic.Bool              // The write fails after it is visible.
 	var stop func()                   // Ends the work in the background.
 	begin := func() *Witness {
+		countWait = answer // A start needs its answer.
 		w := testkit.Must(Open(Options{Config: cfg, Root: root, KMS: remote.Client, Outside: counter.Bucket(bucket.Client, "example-bucket", "atlas")}))
 		w.persist = func(path string, data []byte) error {
 			name := broken.Load()
@@ -117,6 +118,7 @@ func TestRandomFaults(t *testing.T) {
 			return syscall.ENOSPC
 		}
 		w.refresh(context.Background())
+		countWait = 20 * time.Millisecond
 		ctx, cancel := context.WithCancel(context.Background())
 		ended := make(chan struct{})
 		go func() { defer close(ended); w.advanceCounter(ctx) }()
@@ -131,6 +133,7 @@ func TestRandomFaults(t *testing.T) {
 		bucket.Down.Store(false)
 		bucket.ReadOnly.Store(false)
 		bucket.Deaf.Store(false)
+		bucket.Silent.Store(false)
 		if err := Resume(d, root); err != nil && w.breaker.kind() == healthy {
 			t.Fatal(err)
 		}
@@ -144,7 +147,9 @@ func TestRandomFaults(t *testing.T) {
 		func() { remote.Down.Store(true) },
 		func() { remote.Error.Store(&[]string{"ThrottlingException", "AccessDeniedException"}[rand.IntN(2)]) },
 		func() { remote.Behind.Store(int64(rand.IntN(7200) - 3600)) },
-		func() { []*atomic.Bool{&bucket.Down, &bucket.ReadOnly, &bucket.Deaf}[rand.IntN(3)].Store(true) },
+		func() {
+			[]*atomic.Bool{&bucket.Down, &bucket.ReadOnly, &bucket.Deaf, &bucket.Silent}[rand.IntN(4)].Store(true)
+		},
 		func() {
 			if err := Drain(root); err != nil {
 				t.Fatal(err)
