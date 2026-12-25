@@ -72,12 +72,13 @@ func (l *growingLog) send(t *testing.T, w *Witness) int {
 // may be lost or contradicted, and once the faults end every log continues
 // without help.
 func TestRandomFaults(t *testing.T) {
-	duration := 3 * time.Second
+	// A slow machine needs more than some milliseconds for each cosignature.
+	duration, allowance := 3*time.Second, 250*time.Millisecond
 	if os.Getenv("KUO_SOAK") == "1" {
-		duration = 5 * time.Minute
+		duration, allowance = 5*time.Minute, 8*time.Millisecond
 	}
 	interval, limit, answer := countEvery, countLimit, countWait
-	countEvery, countLimit = 2*time.Millisecond, 8*time.Millisecond
+	countEvery, countLimit = 2*time.Millisecond, allowance
 	defer func() { countEvery, countLimit, countWait = interval, limit, answer }()
 	d := testkit.Config().Deployment
 	remote, bucket, root := testkit.NewKMS(t), testkit.NewS3(), t.TempDir()
