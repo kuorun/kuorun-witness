@@ -22,6 +22,9 @@ What has been tested, how to repeat it and what it does not show. The figures co
 | Another fault arrives during an attempt to recover | It stays. An integrity fault stays until a restart | `TestFaultDuringARecovery` |
 | The witness has to stop while it stores a cosignature | What was stored stays and the cosignature does not leave | `TestStopWhileStoring` |
 | A checkpoint whose cosignature did not leave is read at the public address | The previous one is served until the witness may sign again, also after a restart | `TestWithheldCheckpointIsNotServed`, `TestWithheldCheckpointAndALaterFault` |
+| A write reports an error after the new checkpoint reached the disk | Nobody receives it. It has the age of its update, so a recovery publishes it only within the five minutes or after a confirmed advance | `TestInterruptedWriteHasAnAge`, `TestInterruptedWriteWithinTheLimit`, `TestRecoveryAfterAnAdvance` |
+| A fault arrives between the decision to sign and the publication | It cannot. It comes before, and nothing is published, or after | `TestFaultWhilePublishing` |
+| A log is closed while its last checkpoint waits to be published | It is not published when the others recover | `TestClosedLogPublishesNothing` |
 | Both volumes are restored to a moment during an outage, after the number advanced again | The witness does not start | `TestCopyMadeDuringAnOutage` |
 | The five minutes pass while the keys sign | The cosignature is not stored and does not leave the process | `TestLimitPassesWhileSigning` |
 | A hybrid state lacks one of its signatures | Does not start | `TestRestoreRequiresLocalSignatures` |
@@ -48,7 +51,7 @@ What has been tested, how to repeat it and what it does not show. The figures co
 
 ## Measurements
 
-**Random faults, with shortened times.** During five minutes the disk, the key service, the clock, the place of the outside counter and maintenance failed at random moments, alone and together, and the witness was opened again 1,468 times. Six logs grew at once. Their clients verified 483,921 cosignatures and received 413,567 refusals. No signature was lost or contradicted, and every log continued without help. The times of the counter were not those of the release: an attempt to advance every 2 milliseconds, an allowance of 8 and 20 to wait for an answer. It advanced 131,381 times, and the witness stopped 746 times because it had not.
+**Random faults, with shortened times.** During five minutes the disk, the key service, the clock, the place of the outside counter and maintenance failed at random moments, alone and together, and the witness was opened again 972 times. Six logs grew at once. Their clients verified 254,657 cosignatures and received 361,998 refusals. No signature was lost or contradicted, and every log continued without help. The times of the counter were not those of the release: an attempt to advance every 2 milliseconds, an allowance of 8 and 20 to wait for an answer. It advanced 92,943 times, and the witness stopped 4,971 times because it had not.
 
 **Killed writer.** A real process was killed with `SIGKILL` 250 times at random moments while five logs grew at once. Their clients verified 6,845 cosignatures. On 51 occasions the state had been stored and the client had not received the reply, and the next submission continued from that size. Every start worked without help and the size never went back.
 

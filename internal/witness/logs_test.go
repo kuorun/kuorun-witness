@@ -543,10 +543,14 @@ func TestLogsDoNotWaitForEachOther(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	close(finish)
-	if code := <-reply; code != 200 {
-		t.Fatal("the update in progress was lost", code)
+	// Nothing leaves while the witness is stopped. What it stored stays.
+	if code := <-reply; code != 503 {
+		t.Fatal("answered during a fault", code)
 	}
 	testkit.Eventually(t, "recovery", func() bool { return testkit.Get(l, "/readyz").Code == 204 })
+	if code := testkit.Get(l.Public(), public(slow.Origin)).Code; code != 200 {
+		t.Fatal("the update in progress was lost", code)
+	}
 	expect(t, l, again(slow, 0), 200)
 	expect(t, l, again(other, 0), 200)
 	metric(t, l, "kuorun_recoveries_total 1")

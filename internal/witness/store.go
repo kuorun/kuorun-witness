@@ -168,6 +168,11 @@ func (s *store) adopt(checkpoint []byte, write bool) error {
 		}
 	}
 	if write {
+		// What this process had not accepted may only reach the disk now, after
+		// the last number that was confirmed.
+		if !bytes.Equal(s.mark(checkpoint), s.marks[0]) {
+			s.outside.signed(time.Now())
+		}
 		if err := s.settle(c.raw); err != nil {
 			return err
 		}
@@ -190,12 +195,12 @@ func (s *store) accept(c cosigned, stored []byte) {
 
 // show lets anyone read the stored checkpoint. Storing one is not enough: its
 // cosignature must not leave by the read path when it could not leave with the
-// answer.
+// answer. A closed log publishes nothing more.
 func (s *store) show() {
-	if s.withheld != nil {
+	if s.withheld != nil && !s.closed.Load() {
 		s.published.Store(s.withheld)
-		s.withheld = nil
 	}
+	s.withheld = nil
 }
 
 // load returns the stored checkpoint, and whether its marker still has to be
@@ -353,6 +358,8 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 		return errUnavailable
 	}
 	if err := s.commit(accepted, c.raw); err != nil {
+		// It may be on the disk all the same, and a recovery would find it.
+		s.outside.signed(start)
 		s.fail(err)
 		return err
 	}
@@ -363,14 +370,9 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 	}
 	// What was stored stays, as when the process ends here. The cosignature does
 	// not leave if the witness had to stop meanwhile.
-	if s.breaker.kind() == integrityFault {
+	if !s.breaker.allow(s.outside.check, s.show) {
 		return errUnavailable
 	}
-	if err := s.outside.check(); err != nil {
-		s.breaker.trip(err)
-		return errUnavailable
-	}
-	s.show()
 	return nil
 }
 

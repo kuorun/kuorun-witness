@@ -63,6 +63,11 @@ type breaker struct {
 func (b *breaker) trip(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.stop(err)
+}
+
+// stop needs the lock.
+func (b *breaker) stop(err error) {
 	kind := classify(err)
 	b.trips++
 	if b.current == integrityFault {
@@ -104,18 +109,37 @@ func (b *breaker) wait() time.Duration {
 	return max(firstRetry, time.Until(b.retry))
 }
 
-// recovered ends the fault that an attempt repaired. One that arrived during the
-// attempt was not part of it and stays, even if it is of the same kind. It says
-// whether the witness may sign again.
-func (b *breaker) recovered(trips uint64) bool {
+// allow publishes what was stored if the witness may still sign. No fault can
+// arrive between the decision and the publication: it either comes before and
+// nothing is published, or after.
+func (b *breaker) allow(check func() error, publish func()) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.trips != trips || b.current == integrityFault {
+	return b.current == healthy && b.pass(check, publish)
+}
+
+// recovered ends the fault that an attempt repaired and publishes what was
+// waiting for it, in one step as in allow. A fault that arrived during the
+// attempt was not part of it and stays, even if it is of the same kind.
+func (b *breaker) recovered(trips uint64, check func() error, publish func()) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.trips != trips || b.current == integrityFault || !b.pass(check, publish) {
 		return false
 	}
 	slog.Info("signing resumed", "fault", faultNames[b.current])
 	b.current = healthy
 	b.recoveries++
+	return true
+}
+
+// pass needs the lock.
+func (b *breaker) pass(check func() error, publish func()) bool {
+	if err := check(); err != nil {
+		b.stop(err)
+		return false
+	}
+	publish()
 	return true
 }
 

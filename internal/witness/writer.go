@@ -189,7 +189,7 @@ func (w *writer) Init(context.Context) error {
 		return err
 	}
 	// The number outside has just confirmed that these volumes are the last ones.
-	w.show()
+	w.breaker.allow(w.outside.check, w.show)
 	w.lock = lock
 	return nil
 }
@@ -335,9 +335,7 @@ func (w *writer) available() bool {
 				w.breaker.trip(err)
 				return
 			}
-			if w.breaker.recovered(trips) {
-				w.show()
-			}
+			w.breaker.recovered(trips, w.outside.check, w.show)
 		}()
 	}
 	return false
@@ -363,5 +361,5 @@ func (w *writer) revive(kind fault) error {
 			return err
 		}
 	}
-	return w.outside.check()
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -267,7 +268,7 @@ func TestLimitPassesWhileSigning(t *testing.T) {
 	}
 
 	// From then on the keys are not even asked.
-	w.breaker.recovered(w.breaker.trips)
+	w.breaker.recovered(w.breaker.trips, covered, func() {})
 	if err := w.main.update(context.Background(), func([]byte) ([]byte, error) {
 		t.Error("asked the keys after the limit")
 		return cosigned, nil
@@ -564,6 +565,186 @@ func TestWithheldCheckpointAndALaterFault(t *testing.T) {
 	w.updates.Unlock()
 	if r := testkit.Get(w.Public(), public(log.Origin)); strings.Contains(r.Body.String(), log.Origin+"\n2\n") {
 		t.Fatal("served with an integrity fault")
+	}
+}
+
+// reading opens a witness that anyone may read, with one signed checkpoint.
+func reading(t *testing.T) (log *testkit.Log, remote *testkit.S3, w *Witness, get func() (size, etag string)) {
+	t.Helper()
+	log, root, _ := install(t)
+	remote = testkit.NewS3()
+	cfg := testkit.Config()
+	cfg.Reads = true
+	w = testkit.Must(Open(Options{Config: cfg, Root: root, Outside: counter.Bucket(remote.Client, "example-bucket", "atlas")}))
+	t.Cleanup(func() { w.Close() })
+	if code := testkit.Post(w, log.First()).Code; code != 200 {
+		t.Fatal(code)
+	}
+	advance(t, w)
+	return log, remote, w, func() (string, string) {
+		r := testkit.Get(w.Public(), public(log.Origin))
+		_, rest, _ := strings.Cut(r.Body.String(), "\n")
+		size, _, _ := strings.Cut(rest, "\n")
+		return size, r.Header().Get("ETag")
+	}
+}
+
+// The disk reports an error, but what it was writing is there. Nothing was
+// answered, and the recovery finds it. It has the age of its update.
+func TestInterruptedWriteHasAnAge(t *testing.T) {
+	for _, file := range []string{"latest", "head"} {
+		t.Run(file, func(t *testing.T) {
+			log, remote, w, get := reading(t)
+			_, before := get()
+			remote.Down.Store(true)
+			persist := w.persist
+			w.persist = func(path string, data []byte) error {
+				if strings.HasSuffix(path, file) {
+					return errors.Join(persist(path, data), syscall.EIO)
+				}
+				return persist(path, data)
+			}
+			if code := testkit.Post(w, grown(log, 1)).Code; code != 503 {
+				t.Fatal(code)
+			}
+			if w.outside.behind(time.Now()) == 0 {
+				t.Error("what may be stored has no age")
+			}
+			w.persist = persist
+			w.outside.signed(time.Now().Add(-countLimit))
+			for range 20 {
+				if retry(w) {
+					t.Fatal("recovered after the limit")
+				}
+				if size, etag := get(); size != "1" || etag != before {
+					t.Fatal("served without cover", size)
+				}
+				time.Sleep(time.Millisecond)
+			}
+			remote.Down.Store(false)
+			advance(t, w)
+			testkit.Eventually(t, "recovery", func() bool { return retry(w) })
+			// Nobody submitted it again.
+			if size, etag := get(); size != "2" || etag == before {
+				t.Fatal("not served once it is covered", size)
+			}
+		})
+	}
+}
+
+// Within the limit it may be served, and its age goes on.
+func TestInterruptedWriteWithinTheLimit(t *testing.T) {
+	log, remote, w, get := reading(t)
+	remote.Down.Store(true)
+	persist := w.persist
+	w.persist = func(path string, data []byte) error {
+		if strings.HasSuffix(path, "head") {
+			return errors.Join(persist(path, data), syscall.EIO)
+		}
+		return persist(path, data)
+	}
+	if code := testkit.Post(w, grown(log, 1)).Code; code != 503 {
+		t.Fatal(code)
+	}
+	w.persist = persist
+	testkit.Eventually(t, "recovery", func() bool { return retry(w) })
+	if size, _ := get(); size != "2" || w.outside.behind(time.Now()) == 0 {
+		t.Fatal("size", size, "behind", w.outside.behind(time.Now()))
+	}
+}
+
+func covered() error { return nil }
+
+// Allowing a signature and publishing its checkpoint is one step. A fault comes
+// before it, and then nothing is published, or after it.
+func TestFaultWhilePublishing(t *testing.T) {
+	for _, name := range []string{"update", "recovery"} {
+		t.Run(name, func(t *testing.T) {
+			_, _, w, get := reading(t)
+			b := &w.breaker
+			allow := func(check func() error, publish func()) bool { return b.allow(check, publish) }
+			if name == "recovery" {
+				b.trip(errUncovered)
+				allow = func(check func() error, publish func()) bool {
+					_, trips := b.due()
+					return b.recovered(trips, check, publish)
+				}
+			}
+			_, before := get()
+			second, third := publish([]byte("log\n2\n")), publish([]byte("log\n3\n"))
+			w.main.withheld = second
+			arrived := make(chan struct{})
+			if !allow(func() error {
+				go func() { b.trip(errIntegrity); close(arrived) }()
+				return nil
+			}, func() {
+				// It is allowed now, and the fault is already on its way.
+				select {
+				case <-arrived:
+					t.Error("a fault arrived before the publication")
+				case <-time.After(30 * time.Millisecond):
+				}
+				if size, etag := get(); size != "1" || etag != before {
+					t.Error("served too early", size)
+				}
+				w.show()
+			}) {
+				t.Fatal("not allowed")
+			}
+			<-arrived
+			w.main.withheld = third
+			if b.kind() != integrityFault || allow(covered, w.show) {
+				t.Fatal("allowed after the fault")
+			}
+			if size, etag := get(); size != "2" || etag != second.etag {
+				t.Fatal("published after the fault", size)
+			}
+		})
+	}
+	_, _, w, get := reading(t)
+	w.main.withheld = publish([]byte("log\n2\n"))
+	if w.breaker.allow(func() error { return errUncovered }, w.show) || w.breaker.kind() != counterFault {
+		t.Fatal("allowed without cover")
+	}
+	if size, _ := get(); size != "1" {
+		t.Fatal("published without cover")
+	}
+}
+
+// The number can advance between the interruption and the recovery. What the
+// recovery writes again is not in it.
+func TestRecoveryAfterAnAdvance(t *testing.T) {
+	log, _, w, get := reading(t)
+	persist := w.persist
+	w.persist = func(path string, data []byte) error {
+		if strings.HasSuffix(path, "latest") {
+			return errors.Join(persist(path, data), syscall.EIO)
+		}
+		return persist(path, data)
+	}
+	if code := testkit.Post(w, grown(log, 1)).Code; code != 503 {
+		t.Fatal(code)
+	}
+	advance(t, w)
+	if w.outside.behind(time.Now()) != 0 {
+		t.Fatal("not covered")
+	}
+	w.persist = persist
+	testkit.Eventually(t, "recovery", func() bool { return retry(w) })
+	if size, _ := get(); size != "2" || w.outside.behind(time.Now()) == 0 {
+		t.Fatal("size", size, "behind", w.outside.behind(time.Now()))
+	}
+}
+
+// A log that was closed publishes nothing when the others recover.
+func TestClosedLogPublishesNothing(t *testing.T) {
+	_, _, w, get := reading(t)
+	_, before := get()
+	w.main.withheld = publish([]byte("another"))
+	w.main.closed.Store(true)
+	w.show()
+	if _, etag := get(); etag != before || w.main.withheld != nil {
+		t.Fatal("published by a closed log")
 	}
 }
 
