@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -452,6 +453,117 @@ func TestStopWhileStoring(t *testing.T) {
 				t.Fatal("size", size)
 			}
 		})
+	}
+}
+
+// A cosignature that did not leave with its answer does not leave by the public
+// reading either, until the witness may sign again.
+func TestWithheldCheckpointIsNotServed(t *testing.T) {
+	for name, stop := range map[string]func(*Witness){
+		"integrity": func(w *Witness) { w.breaker.trip(errIntegrity) },
+		"limit":     func(w *Witness) { w.outside.signed(time.Now().Add(-countLimit)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			log, root, _ := install(t)
+			remote := testkit.NewS3()
+			cfg := testkit.Config()
+			cfg.Reads = true
+			start := func() *Witness {
+				w := testkit.Must(Open(Options{Config: cfg, Root: root, Outside: counter.Bucket(remote.Client, "example-bucket", "atlas")}))
+				t.Cleanup(func() { w.Close() })
+				return w
+			}
+			w := start()
+			if code := testkit.Post(w, log.First()).Code; code != 200 {
+				t.Fatal(code)
+			}
+			advance(t, w)
+			path := public(log.Origin)
+			before := testkit.Get(w.Public(), path)
+			if before.Code != 200 || !strings.Contains(before.Body.String(), log.Origin+"\n1\n") {
+				t.Fatal(before.Code, before.Body)
+			}
+			// old accepts the previous checkpoint or none, on both addresses.
+			old := func(when string) {
+				t.Helper()
+				for _, h := range []http.Handler{w.Public(), w.Monitor(true)} {
+					r := testkit.Get(h, path)
+					if r.Code == 200 && r.Body.String() != before.Body.String() || r.Code == 200 && r.Header().Get("ETag") != "" && r.Header().Get("ETag") != before.Header().Get("ETag") {
+						t.Fatal("served what was withheld", when, r.Body)
+					}
+				}
+			}
+
+			remote.Down.Store(true)
+			persist := w.persist
+			w.persist = func(path string, data []byte) error {
+				if strings.HasSuffix(path, "head") {
+					stop(w)
+				}
+				return persist(path, data)
+			}
+			if r := testkit.Post(w, grown(log, 1)); r.Code != 503 {
+				t.Fatal("the cosignature left", r.Code)
+			}
+			w.persist = persist
+			old("after the answer")
+			for range 20 {
+				retry(w)
+				old("while it cannot recover")
+				time.Sleep(time.Millisecond)
+			}
+
+			remote.Down.Store(false)
+			if name == "limit" {
+				advance(t, w)
+				testkit.Eventually(t, "recovery", func() bool { return retry(w) })
+			} else {
+				for range 20 {
+					retry(w)
+					old("before the restart")
+				}
+				w.Close()
+				w = start()
+			}
+			// The number has confirmed these volumes, so it may be served now.
+			if r := testkit.Get(w.Public(), path); r.Code != 200 || !strings.Contains(r.Body.String(), log.Origin+"\n2\n") {
+				t.Fatal("not served after the recovery", r.Code, r.Body)
+			}
+		})
+	}
+}
+
+// The attempt to recover ends well, but an integrity fault arrived meanwhile.
+func TestWithheldCheckpointAndALaterFault(t *testing.T) {
+	log, root, _ := install(t)
+	cfg := testkit.Config()
+	cfg.Reads = true
+	w := testkit.Must(Open(Options{Config: cfg, Root: root, Outside: counter.Bucket(testkit.NewS3().Client, "example-bucket", "atlas")}))
+	defer w.Close()
+	if code := testkit.Post(w, log.First()).Code; code != 200 {
+		t.Fatal(code)
+	}
+	persist := w.persist
+	during := func(act func()) {
+		w.persist = func(path string, data []byte) error {
+			if strings.HasSuffix(path, "head") {
+				act()
+			}
+			return persist(path, data)
+		}
+	}
+	during(func() { w.outside.signed(time.Now().Add(-countLimit)) })
+	if code := testkit.Post(w, grown(log, 1)).Code; code != 503 {
+		t.Fatal(code)
+	}
+	advance(t, w)
+	during(func() { w.breaker.trip(errIntegrity) })
+	retry(w)
+	testkit.Eventually(t, "the fault", func() bool { return w.breaker.kind() == integrityFault })
+	w.updates.Lock() // The attempt has ended.
+	w.updates.Unlock()
+	if r := testkit.Get(w.Public(), public(log.Origin)); strings.Contains(r.Body.String(), log.Origin+"\n2\n") {
+		t.Fatal("served with an integrity fault")
 	}
 }
 

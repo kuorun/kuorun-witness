@@ -105,16 +105,18 @@ func (b *breaker) wait() time.Duration {
 }
 
 // recovered ends the fault that an attempt repaired. One that arrived during the
-// attempt was not part of it and stays, even if it is of the same kind.
-func (b *breaker) recovered(trips uint64) {
+// attempt was not part of it and stays, even if it is of the same kind. It says
+// whether the witness may sign again.
+func (b *breaker) recovered(trips uint64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.trips != trips || b.current == integrityFault {
-		return
+		return false
 	}
 	slog.Info("signing resumed", "fault", faultNames[b.current])
 	b.current = healthy
 	b.recoveries++
+	return true
 }
 
 // succeeded resets the delay. It only happens after a complete update.

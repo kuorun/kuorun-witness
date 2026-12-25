@@ -188,8 +188,17 @@ func (w *writer) Init(context.Context) error {
 		lock.Close()
 		return err
 	}
+	// The number outside has just confirmed that these volumes are the last ones.
+	w.show()
 	w.lock = lock
 	return nil
+}
+
+// show publishes what every log has stored. No update may be in progress.
+func (w *writer) show() {
+	for _, s := range w.all() {
+		s.show()
+	}
 }
 
 // takeLock admits a single writer. Closing the file releases it.
@@ -326,7 +335,9 @@ func (w *writer) available() bool {
 				w.breaker.trip(err)
 				return
 			}
-			w.breaker.recovered(trips)
+			if w.breaker.recovered(trips) {
+				w.show()
+			}
 		}()
 	}
 	return false

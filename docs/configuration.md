@@ -139,7 +139,7 @@ ReadWritePaths=/mnt/elsewhere
 
 The witness tries to advance the number once a minute while there are new cosignatures. A number covers what was stored before it left, and only once the place has confirmed it. Volumes restored to a moment after the last confirmed advance cannot be told from the last ones.
 
-**The allowance.** From the start of the first update that no confirmed number covers, the witness signs for five minutes at most. A request without an answer does not extend it. Then it stops with the fault `counter` and signs again by itself when an advance is confirmed. The cosignatures made in that time are the most that a restore can hide. With a place that answers there is usually about a minute of them, but only the five minutes are a limit.
+**The allowance.** From the start of the first update that no confirmed number covers, the witness signs for five minutes at most. A request without an answer does not extend it. Then it stops with the fault `counter` and signs again by itself when an advance is confirmed. A checkpoint stored at that limit is not served by `KUO_READS` either until then. The cosignatures made in that time are the most that a restore can hide. With a place that answers there is usually about a minute of them, but only the five minutes are a limit.
 
 **Moving to another host.** A copy of the volumes put into service on another host moves the number, and the first host stops at its next attempt to advance. The allowance does not start with the move. A first host that was idle starts it with its next cosignature, whenever that is, and until it stops both can sign. Always stop the first host before you start the other one. When several copies start at once, only one of them does.
 
@@ -147,7 +147,7 @@ The witness does not start without the place. `kuorun_counter_behind_seconds` is
 
 Witnesses that share one place stop together when it fails. Use different ones for the witnesses that a client needs at the same time.
 
-The number also shows a copy. If the volumes are copied and both hosts run, the number of one of them stops being valid within a minute of its next cosignature, and that one stops with an `integrity` fault.
+The number also shows a copy. If the volumes are copied and both hosts run, the number of one of them stops being valid. That one stops with an `integrity` fault at its next attempt to advance, or with `counter` when its allowance ends.
 
 Once a witness has a counter it does not start without `KUO_COUNTER`, because a host restored as a whole can have its earlier settings. Set it to `none` to stop using it on purpose.
 

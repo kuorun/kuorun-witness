@@ -54,15 +54,18 @@ type store struct {
 	// marks are those of the accepted checkpoint and of the one that a failed
 	// write may have left on the disk. Both volumes can go back together while
 	// the process runs, and only its memory knows. They need the turn.
-	marks     [2][]byte
-	waiting   atomic.Int32 // Submissions without a token that wait for the turn.
-	attempts  int          // Failed ones to settle it alone. Needs the turn.
-	missing   time.Time    // Since when no list has it. Only Follow uses it.
-	unlisted  atomic.Bool  // Paused because it left the lists.
-	closed    atomic.Bool  // Its evidence does not match or cannot be read.
-	signedAt  atomic.Int64
-	treeSize  atomic.Uint64
+	marks    [2][]byte
+	waiting  atomic.Int32 // Submissions without a token that wait for the turn.
+	attempts int          // Failed ones to settle it alone. Needs the turn.
+	missing  time.Time    // Since when no list has it. Only Follow uses it.
+	unlisted atomic.Bool  // Paused because it left the lists.
+	closed   atomic.Bool  // Its evidence does not match or cannot be read.
+	signedAt atomic.Int64
+	treeSize atomic.Uint64
+	// published is what anyone may read. withheld is a stored checkpoint that
+	// waits until the witness may sign. It needs the turn.
 	published atomic.Pointer[publication]
+	withheld  *publication
 }
 
 func (s *store) path(name string) string {
@@ -180,9 +183,19 @@ func (s *store) accept(c cosigned, stored []byte) {
 	s.signedAt.Store(c.last)
 	s.treeSize.Store(c.size)
 	if len(c.raw) > 0 {
-		s.published.Store(publish(c.raw))
+		s.withheld = publish(c.raw)
 	}
 	s.attempts = 0
+}
+
+// show lets anyone read the stored checkpoint. Storing one is not enough: its
+// cosignature must not leave by the read path when it could not leave with the
+// answer.
+func (s *store) show() {
+	if s.withheld != nil {
+		s.published.Store(s.withheld)
+		s.withheld = nil
+	}
 }
 
 // load returns the stored checkpoint, and whether its marker still has to be
@@ -357,6 +370,7 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 		s.breaker.trip(err)
 		return errUnavailable
 	}
+	s.show()
 	return nil
 }
 

@@ -21,6 +21,7 @@ What has been tested, how to repeat it and what it does not show. The figures co
 | A cosignature is stored while a number travels | The next number covers it, not that one | `TestSignedDuringARequest` |
 | Another fault arrives during an attempt to recover | It stays. An integrity fault stays until a restart | `TestFaultDuringARecovery` |
 | The witness has to stop while it stores a cosignature | What was stored stays and the cosignature does not leave | `TestStopWhileStoring` |
+| A checkpoint whose cosignature did not leave is read at the public address | The previous one is served until the witness may sign again, also after a restart | `TestWithheldCheckpointIsNotServed`, `TestWithheldCheckpointAndALaterFault` |
 | Both volumes are restored to a moment during an outage, after the number advanced again | The witness does not start | `TestCopyMadeDuringAnOutage` |
 | The five minutes pass while the keys sign | The cosignature is not stored and does not leave the process | `TestLimitPassesWhileSigning` |
 | A hybrid state lacks one of its signatures | Does not start | `TestRestoreRequiresLocalSignatures` |
