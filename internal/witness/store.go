@@ -329,6 +329,11 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 	if s.breaker.kind() != healthy {
 		return errUnavailable
 	}
+	// Asked last, because the keys may have taken long to answer.
+	if err := s.outside.check(); err != nil {
+		s.breaker.trip(err)
+		return errUnavailable
+	}
 	if err := s.commit(accepted, c.raw); err != nil {
 		s.fail(err)
 		return err
@@ -336,7 +341,7 @@ func (s *store) update(ctx context.Context, replace func([]byte) ([]byte, error)
 	s.accept(c, c.raw)
 	s.breaker.succeeded()
 	if s.updated != nil {
-		s.updated(time.Since(start))
+		s.updated(start)
 	}
 	return nil
 }

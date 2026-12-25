@@ -173,9 +173,22 @@ func (c *Counter) Start(ctx context.Context) error {
 	return c.Advance(ctx)
 }
 
-// Advance moves the number on both sides. After an error that is not ErrBehind
-// or ErrLost it can be called again.
+// Advance moves the number on both sides, so that every copy of the volumes made
+// before the call is an old one. After an error that is not ErrBehind or ErrLost
+// it can be called again.
 func (c *Counter) Advance(ctx context.Context) error {
+	// A number that an earlier call left halfway is also in the copies made since
+	// then. It has to arrive, and only the next one leaves them behind.
+	if c.proposed.n != 0 {
+		if err := c.step(ctx); err != nil {
+			return err
+		}
+	}
+	return c.step(ctx)
+}
+
+// step sends the proposed number outside, or a new one when there is none.
+func (c *Counter) step(ctx context.Context) error {
 	if c.proposed.n == 0 {
 		next := c.accepted.next()
 		c.proposed = next

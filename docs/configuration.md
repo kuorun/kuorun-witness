@@ -137,7 +137,13 @@ RequiresMountsFor=/mnt/elsewhere
 ReadWritePaths=/mnt/elsewhere
 ```
 
-The number advances once a minute while there are new cosignatures. Volumes that go back less than that cannot be told from the last ones. The witness needs the place to start and not to sign: while it does not answer, `kuorun_counter_behind_seconds` grows and the witness continues.
+The number advances once a minute while there are new cosignatures. Volumes restored to a moment after its last advance cannot be told from the last ones, so what such a restore can hide is about one minute in normal operation.
+
+While the place does not answer, `kuorun_counter_behind_seconds` grows and the witness continues for five minutes at most, counted from the first cosignature that the number does not cover. Then it stops signing with the fault `counter`, and it signs again by itself when the number advances. Five minutes of signing is therefore the most that a restore can hide, however long the outage lasts. The witness does not start without the place.
+
+A copy of the volumes that is put into service on another host moves the number, and the first host stops at its next advance: about a minute after its next cosignature, and five at most when it cannot reach the place. Until then both can sign, so stop the first host before you start the other one. When several copies start at once, only one of them does.
+
+Witnesses that share one place stop together when it fails. Use different ones for the witnesses that a client needs at the same time.
 
 The number also shows a copy. If the volumes are copied and both hosts run, the number of one of them stops being valid within a minute of its next cosignature, and that one stops with an `integrity` fault.
 

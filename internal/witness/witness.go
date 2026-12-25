@@ -137,10 +137,10 @@ func Open(o Options) (*Witness, error) {
 		last.Store(max(last.Load(), s.signedAt.Load()))
 	}
 	w.quota.Logs = func() int { return len(w.all()) }
-	w.updated = func(elapsed time.Duration) {
+	w.updated = func(began time.Time) {
 		now := time.Now()
-		w.quota.Observe(now, elapsed)
-		w.outside.signed(now)
+		w.quota.Observe(now, now.Sub(began))
+		w.outside.signed(began)
 		last.Store(now.Unix())
 	}
 	mux := http.NewServeMux()

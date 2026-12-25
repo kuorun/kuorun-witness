@@ -22,10 +22,11 @@ The property to protect is one: a witness must not cosign two histories of a log
 | The log signs two trees of the same size | The witness refuses the second and stores both as evidence |
 | The process or the host stops during an update | The next start finishes the update or keeps the previous state |
 | A backup of the state is restored | It does not match the marker and the witness does not start |
-| Both volumes go back together while the witness is stopped | With an [outside counter](configuration.md#outside-counter) the witness does not start, except for the last minute before it stopped |
-| A copy of the volumes runs on another host | With an outside counter one of the two stops |
+| Both volumes go back together while the witness is stopped | With an [outside counter](configuration.md#outside-counter) the witness does not start, except when they went back to a moment after its last advance: about one minute, and five at most while its place does not answer |
+| A copy of the volumes runs on another host | With an outside counter one of the two stops. Until then both can sign: about a minute after its next cosignature, and five at most when it cannot reach the place |
 | Both volumes go back while the witness runs | The process remembers its last checkpoint and stops signing |
 | The disk fills up, fails or blocks | No cosignature is released, and the probes say so. The witness recovers when writes succeed again |
+| The place of the outside counter stops answering | The witness signs for five minutes at most and continues when it answers |
 | The key service fails or answers with another key | No cosignature is released. In the second case it stays stopped |
 | One of the two signatures of a hybrid witness is missing | No cosignature is released |
 | The clock moves back | The witness does not sign with an earlier time |

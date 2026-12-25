@@ -46,8 +46,8 @@ type writer struct {
 	main    *store
 	keys    *custody.Keys
 	public  *limits.Public
-	custody func() error        // Checks external keys. Nil for local ones.
-	updated func(time.Duration) // Called after each durable update.
+	custody func() error    // Checks external keys. Nil for local ones.
+	updated func(time.Time) // Called after each durable update with its start.
 	persist func(path string, data []byte) error
 	outside *outside // Nil without an outside counter.
 
@@ -306,7 +306,11 @@ func (w *writer) wait() time.Duration {
 // nor clients wait for the disk or the key service.
 func (w *writer) available() bool {
 	if w.breaker.kind() == healthy {
-		return true
+		err := w.outside.check()
+		if err == nil {
+			return true
+		}
+		w.breaker.trip(err)
 	}
 	if w.breaker.due() != healthy && w.updates.TryLock() {
 		w.busy.begin(nil)
@@ -344,7 +348,9 @@ func (w *writer) revive(kind fault) error {
 		w.failures.settled(s)
 	}
 	if (kind == custodyFault || kind == clockFault) && w.custody != nil {
-		return w.custody()
+		if err := w.custody(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return w.outside.check()
 }

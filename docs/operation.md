@@ -105,7 +105,7 @@ These metrics deserve an alert:
 | `kuorun_last_success_seconds` | It is older than the usual interval of the log |
 | `kuorun_conflict_evidence` | It is not 0 |
 | `kuorun_clock_behind_seconds` | It is not 0 |
-| `kuorun_counter_behind_seconds` | It is more than 900. The place of the outside counter does not answer, and the witness would not start without it |
+| `kuorun_counter_behind_seconds` | It is more than 150. The place of the outside counter does not answer, and the witness stops signing at 300 |
 | `kuorun_busy_total` | It keeps growing. Clients are being turned away |
 | `kuorun_tls_expiry_seconds` | The certificate expires within 30 days |
 
@@ -213,6 +213,7 @@ A witness in a fault keeps answering probes and stops signing.
 | `storage` | The volume is full or returns errors | Free space or repair it. The witness recovers without a restart |
 | `custody` | AWS KMS does not answer or a permission was removed | Restore access. The witness recovers without a restart |
 | `clock` | The clock and AWS KMS differ by more than a minute | Synchronize the clock. The witness recovers without a restart |
+| `counter` | The place of the [outside counter](configuration.md#outside-counter) has not answered for five minutes | Restore it. The witness recovers without a restart |
 | `integrity` | The state and its marker differ, both went back while the witness was running, the outside counter belongs to other volumes, or KMS answered with another key | Keep both volumes as they are and follow [recovery](#recovery) |
 
 ### The clock is late

@@ -109,7 +109,8 @@ func TestInterruptedAdvance(t *testing.T) {
 	remote.ReadOnly.Store(false)
 	c := restart()
 
-	// Written in the guard and not outside. The same number goes out later.
+	// Written in the guard and not outside. The same number goes out later, and
+	// then another one that the copies made meanwhile do not have.
 	remote.ReadOnly.Store(true)
 	for range 2 {
 		if err := c.Advance(ctx); err == nil || errors.Is(err, ErrBehind) {
@@ -122,7 +123,7 @@ func TestInterruptedAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote.ReadOnly.Store(false)
-	if err := c.Advance(ctx); err != nil || c.accepted != proposed {
+	if err := c.Advance(ctx); err != nil || c.accepted.n != proposed.n+1 {
 		t.Fatal(err)
 	}
 

@@ -108,7 +108,7 @@ func (c *client) send() (int, error) {
 		}
 		c.known = size
 	default:
-		return 0, fmt.Errorf("unexpected status %d", res.StatusCode)
+		return res.StatusCode, fmt.Errorf("unexpected status %d", res.StatusCode)
 	}
 	return res.StatusCode, nil
 }

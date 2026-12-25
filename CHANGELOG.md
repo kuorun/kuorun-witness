@@ -15,7 +15,7 @@ First public version.
 - Automatic recovery from storage and key service faults. A damaged file of one log does not stop the others
 - Refusal to sign when the clock is behind the last cosignature, or when AWS KMS has another time
 - Evidence of conflicting log histories
-- Detection of volumes that go back together while the witness runs, and with `KUO_COUNTER` also while it is stopped. The number that shows it is kept in Amazon S3 or in a directory of another host, and a copy of the volumes on another host is noticed too
+- Detection of volumes that go back together while the witness runs, and with `KUO_COUNTER` also while it is stopped. The number that shows it is kept in Amazon S3 or in a directory of another host, and a copy of the volumes on another host is noticed too. A witness that cannot reach that place signs for five minutes at most, and continues by itself when it answers
 - Tests against the programs that Tessera and Sigsum publish
 - A part of each minute for every log, so that one of them cannot use up the limit of the rest
 - A limit of connections for each address with `KUO_MAX_PER_ADDRESS`, for a listener without a proxy in front

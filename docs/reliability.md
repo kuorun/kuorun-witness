@@ -1,6 +1,6 @@
 # Reliability
 
-What has been tested, how to repeat it and what it does not show. The figures come from one Linux workstation on 22 to 24 December 2026, with temporary keys. They are not a commitment.
+What has been tested, how to repeat it and what it does not show. The figures come from one Linux workstation on 22 to 25 December 2026, with temporary keys. They are not a commitment.
 
 ## Failures covered by tests
 
@@ -13,8 +13,12 @@ What has been tested, how to repeat it and what it does not show. The figures co
 | A disk operation blocks | Probes answer at once. The witness is not ready after ten seconds | `TestStalledStorage` |
 | The marker is altered while the witness runs | Stopped until a restart, even if the file goes back to its original contents | `TestIntegrityFaultStaysClosed` |
 | Both volumes are restored to the same earlier moment | With an outside counter the witness does not start. Without one a normal start accepts them, and a start against a later independent checkpoint does not | `TestVolumesRestoredTogether`, `TestIndependentRecoveryCheckpoint` |
-| A copy of the volumes runs on another host | One of the two stops | `TestSecondCopyIsNoticed` |
-| The place of the outside counter does not answer | The witness continues, and does not start until it answers | `TestPlaceOutsideDoesNotAnswer` |
+| A copy of the volumes takes over on another host | The first one stops at its next advance | `TestSecondCopyIsNoticed`, `TestHandoverIsNoticedAtTheNextAdvance` |
+| It takes over while the first host cannot reach the place of the counter | The first one signs for five minutes at most. When it reaches the place again it stops until someone investigates | `TestHandoverDuringAnOutage` |
+| Several copies start at the same time | One of them starts | `TestConcurrentHandover` |
+| The place of the outside counter does not answer | The witness continues for five minutes at most and then answers 503. It signs again by itself. It does not start until the place answers | `TestPlaceOutsideDoesNotAnswer`, `TestLongOutageOfThePlaceOutside`, `TestLongOutageOfTheCounter` |
+| Both volumes are restored to a moment during that outage | The witness does not start | `TestCopyMadeDuringAnOutage` |
+| The five minutes pass while the keys sign | The cosignature is not stored and does not leave the process | `TestLimitPassesWhileSigning` |
 | A hybrid state lacks one of its signatures | Does not start | `TestRestoreRequiresLocalSignatures` |
 | The key service is unreachable, or answers with another key | Recovers after a test signature with both keys, or stays stopped | `TestExternalKeyService` |
 | The clock moves behind the last cosignature | Does not sign until it catches up or the operator accepts it | `TestClockBehindLastCosignature` |
@@ -39,9 +43,11 @@ What has been tested, how to repeat it and what it does not show. The figures co
 
 ## Measurements
 
-**Random faults.** During five minutes the disk, the key service, the clock, the place of the outside counter and maintenance failed at random moments, alone and together, and the process restarted 963 times. Six logs grew at once. Their clients verified 351,722 cosignatures and received 215,309 refusals. No signature was lost or contradicted, and every log continued without help. In this test the counter advanced 111,887 times, much more often than once a minute.
+**Random faults.** During five minutes the disk, the key service, the clock, the place of the outside counter and maintenance failed at random moments, alone and together, and the process restarted 1,378 times. Six logs grew at once. Their clients verified 478,262 cosignatures and received 331,024 refusals. No signature was lost or contradicted, and every log continued without help. In this test the counter advanced 132,293 times, much more often than once a minute, and the witness had eight milliseconds and not five minutes to sign without it. It stopped 612 times for that reason.
 
 **Killed writer.** A real process was killed with `SIGKILL` 250 times at random moments while five logs grew at once. Their clients verified 6,845 cosignatures. On 51 occasions the state had been stored and the client had not received the reply, and the next submission continued from that size. Every start worked without help and the size never went back.
+
+**Long outage of the counter.** A real process with the times of the release lost the place of its counter, a directory, while a log grew every second. It signed for 5 minutes and 0 seconds, answered 503 until the place came back, and signed again 22 seconds later. The client verified 302 cosignatures of one history. A copy of the volumes made during the outage did not start.
 
 **Signing time.** Hybrid witnesses on a consumer SATA disk received checkpoints of growing logs over the loopback interface. Every reply was verified.
 
@@ -85,3 +91,16 @@ Tessera and Sigsum keep the Ed25519 cosignature and leave out the ML-DSA-44 one.
 - Sustained traffic from many clients over the internet
 
 Measure these with your own infrastructure before you commit to a service level.
+
+## Before production
+
+The limits above hold for the faults that the tests produce. Repeat these steps with the volumes, the keys and the place of the counter that the witness will use, and keep the results:
+
+1. Take the access to the place of the counter away for ten minutes while a log submits. The witness must sign for five minutes at most, answer 503 with the fault `counter`, and sign again by itself when the access returns.
+2. Start a copy of both volumes made during that outage. It must not start.
+3. Restore both volumes to an earlier moment. It must not start.
+4. Start a copy on another host without stopping the first one, with a test log. The first one must stop at its next advance.
+5. Take the access to the key service away and give it back, and stop the host at any moment while it signs.
+6. Compare the last checkpoint with the log and with another witness after each step.
+
+A witness that has not passed them is not ready for clients.

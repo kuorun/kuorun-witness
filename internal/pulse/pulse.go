@@ -162,7 +162,7 @@ const statusHeader = "X-Kuo-Status"
 
 var (
 	configLine  = regexp.MustCompile(`(?m)^kuorun_config_info\{sha256="([a-f0-9]{64})"\} 1$`)
-	faultLine   = regexp.MustCompile(`(?m)^kuorun_fault\{kind="(storage|custody|clock|integrity)"\} 1$`)
+	faultLine   = regexp.MustCompile(`(?m)^kuorun_fault\{kind="(storage|custody|clock|counter|integrity)"\} 1$`)
 	bucketLine  = regexp.MustCompile(`(?m)^kuorun_signing_seconds_bucket\{le="[0-9.+Inf]+"\} ([0-9]+)$`)
 	versionLine = regexp.MustCompile(`(?m)^kuorun_build_info\{version="([a-zA-Z0-9.+()_-]{1,48})"\} 1$`)
 )

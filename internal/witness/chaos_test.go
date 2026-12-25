@@ -76,9 +76,9 @@ func TestRandomFaults(t *testing.T) {
 	if os.Getenv("KUO_SOAK") == "1" {
 		duration = 5 * time.Minute
 	}
-	interval := countEvery
-	countEvery = 2 * time.Millisecond
-	defer func() { countEvery = interval }()
+	interval, limit := countEvery, countLimit
+	countEvery, countLimit = 2*time.Millisecond, 8*time.Millisecond
+	defer func() { countEvery, countLimit = interval, limit }()
 	d := testkit.Config().Deployment
 	remote, bucket, root := testkit.NewKMS(t), testkit.NewS3(), t.TempDir()
 	logs := make([]*growingLog, 6)
@@ -138,6 +138,7 @@ func TestRandomFaults(t *testing.T) {
 	w := begin()
 	defer func() { stop(); w.Close() }()
 	var signatures, refusals, restarts int
+	var uncovered uint64 // Stops because the counter did not advance.
 	faults := []func(){
 		func() { broken.Store(&[]string{"next", "latest", "head"}[rand.IntN(3)]); late.Store(rand.IntN(2) == 0) },
 		func() { remote.Down.Store(true) },
@@ -161,6 +162,7 @@ func TestRandomFaults(t *testing.T) {
 			repair(w)
 			stop()
 			w.Close()
+			uncovered += w.breaker.totals[counterFault]
 			w = begin()
 			restarts++
 		}
@@ -201,5 +203,5 @@ func TestRandomFaults(t *testing.T) {
 	for _, l := range logs {
 		testkit.Eventually(t, l.Origin, func() bool { return l.send(t, w) == 200 })
 	}
-	t.Logf("%d signatures verified, %d submissions refused, %d restarts, %d numbers outside", signatures, refusals, restarts, bucket.Writes.Load())
+	t.Logf("%d signatures verified, %d submissions refused, %d restarts, %d numbers outside, %d stops without them", signatures, refusals, restarts, bucket.Writes.Load(), uncovered+w.breaker.totals[counterFault])
 }

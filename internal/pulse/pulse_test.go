@@ -60,6 +60,10 @@ func TestSummary(t *testing.T) {
 	if report.Get("X-Kuo-Fault") != "clock" {
 		t.Error("clock", report)
 	}
+	report = testkit.Must(summarize(sample+"kuorun_fault{kind=\"counter\"} 1\n", time.Unix(1010, 0)))
+	if report.Get("X-Kuo-Fault") != "counter" {
+		t.Error("counter", report)
+	}
 	for metric, want := range map[string]string{"": "", "kuorun_counter_behind_seconds 0\n": "0", "kuorun_counter_behind_seconds 42\n": "42"} {
 		if got := testkit.Must(summarize(sample+metric, time.Unix(1010, 0))).Get("X-Kuo-Counter"); got != want {
 			t.Errorf("the outside counter is %q, want %q", got, want)

@@ -14,8 +14,8 @@ import (
 )
 
 // fault is a reason to stop signing. All of them are retried but the last,
-// because a full disk, an unreachable key service or a clock can recover
-// without the operator. Contradictory evidence stays closed until someone
+// because a full disk, an unreachable key service, a clock or the place of the
+// outside counter can recover without the operator. Contradictory evidence stays closed until someone
 // investigates.
 type fault int
 
@@ -24,10 +24,11 @@ const (
 	storageFault
 	custodyFault
 	clockFault
+	counterFault
 	integrityFault
 )
 
-var faultNames = [...]string{"none", "storage", "custody", "clock", "integrity"}
+var faultNames = [...]string{"none", "storage", "custody", "clock", "counter", "integrity"}
 
 const (
 	firstRetry = time.Second
@@ -42,6 +43,8 @@ func classify(err error) fault {
 		return custodyFault
 	case errors.Is(err, custody.ErrClock):
 		return clockFault
+	case errors.Is(err, errUncovered):
+		return counterFault
 	}
 	return storageFault
 }
