@@ -1,0 +1,67 @@
+name: Analysis
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Any finding fails, and so does a file that is only read in part. The code
+      # stays in the runner. Only the rules are downloaded.
+      # The witness answers with plain text or JSON and never with HTML, so the
+      # three rules about writing to a response do not apply.
+      - run: >-
+          pipx run --spec semgrep==1.172.0 semgrep scan --metrics=off --error --strict
+          --config p/default
+          --config p/security-audit
+          --config p/secrets
+          --config p/owasp-top-ten
+          --config p/golang
+          --config p/dockerfile
+          --exclude-rule go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
+          --exclude-rule go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
+          --exclude-rule go.lang.security.audit.xss.no-io-writestring-to-responsewriter.no-io-writestring-to-responsewriter
+          .
+  # The setup of the repository only looks at the languages of main. This one
+  # looks at every pull request, keeps nothing on GitHub and fails by itself.
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {language: go, build-mode: autobuild}
+          - {language: actions, build-mode: none}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.26.12'
+      - name: Prove that the gate closes
+        run: bash .github/scripts/codeql-gate.test.sh
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          upload-database: false
+          output: found
+      - name: Fail with any finding and with any report that is not complete
+        run: bash .github/scripts/codeql-gate.sh found

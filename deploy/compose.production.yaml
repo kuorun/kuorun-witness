@@ -1,0 +1,14 @@
+# Adds the private listener that production requires. Its certificates are
+# described in docs/configuration.md. The gateway connects to PRIVATE_IP.
+services:
+  witness:
+    environment: &private
+      KUO_STAGE: production
+      KUO_MTLS: /tls
+    ports: !override ["${PRIVATE_IP:?set the private address of this host}:8443:8080"]
+    volumes:
+      - ${TLS:?}:/tls:ro
+  pulse:
+    environment: *private
+  sync:
+    environment: *private

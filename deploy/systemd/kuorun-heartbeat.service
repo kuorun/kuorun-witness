@@ -1,0 +1,59 @@
+# Submits one checkpoint a minute to each witness of a list. It keeps no state
+# and never sees the keys of a witness. See docs/heartbeat.md for its files.
+[Unit]
+Description=Kuorun heartbeat log
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+DynamicUser=yes
+EnvironmentFile=/etc/kuorun/heartbeat.env
+ExecStart=/usr/local/bin/kuorun heartbeat /etc/kuorun/heartbeat/log.json /etc/kuorun/heartbeat/witnesses.json
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=60
+TimeoutStopSec=20
+WatchdogSec=60
+WatchdogSignal=SIGKILL
+UMask=0077
+LimitNOFILE=4096
+LimitCORE=0
+MemoryMax=256M
+# The program frees memory before it reaches that limit.
+Environment=GOMEMLIMIT=200MiB
+TasksMax=128
+
+ProtectSystem=strict
+InaccessiblePaths=-/var/lib/kuorun
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

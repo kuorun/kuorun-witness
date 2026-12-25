@@ -1,0 +1,56 @@
+# Witness on the operator's own container host. Prepare the four directories
+# with owner 65532 and permissions 0700. STATE and GUARD belong on volumes that
+# are never restored together.
+x-kuorun: &kuorun
+  image: ${KUO_IMAGE:?set the verified image digest}
+  environment: &environment
+    KUO_STAGE: ${KUO_STAGE:-staging}
+    KUO_LOG_ORIGIN: ${KUO_LOG_ORIGIN:?set the first line of the checkpoint}
+    KUO_CLIENTS: /limits/current/limits.json
+    KUO_LOG_LISTS: ${KUO_LOG_LISTS:-}
+    KUO_READS: ${KUO_READS:-}
+    KUO_RPM: ${KUO_RPM:-}
+    # A bucket. A directory of another host has to be mounted below as well.
+    KUO_COUNTER: ${KUO_COUNTER:-}
+    KUO_PORTAL: ${KUO_PORTAL:-}
+    GOMEMLIMIT: 200MiB
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 256m
+  pids_limit: 512
+  logging:
+    options: {max-size: 10m, max-file: "5"}
+
+services:
+  witness:
+    <<: *kuorun
+    command: [serve, /data]
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ${STATE:?}:/data/state
+      - ${GUARD:?}:/data/guard
+      - ${KEYS:?}:/data/keys:ro
+      # Mount the directory, or a renewed file inside it is not visible.
+      - ${LIMITS:?}:/limits:ro
+    ulimits: {nofile: 4096, core: 0}
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  # With an account in the Kuorun console, run both once a minute from the
+  # scheduler of the host:
+  #   docker compose run --rm --no-deps pulse
+  #   docker compose run --rm --no-deps sync
+  pulse:
+    <<: *kuorun
+    profiles: [console]
+    command: [pulse, /token]
+    network_mode: service:witness
+    volumes: ["${TOKEN:-/dev/null}:/token:ro"]
+  sync:
+    <<: *kuorun
+    profiles: [console]
+    command: [sync, /token, /limits]
+    volumes:
+      - ${TOKEN:-/dev/null}:/token:ro
+      - ${LIMITS:?}:/limits

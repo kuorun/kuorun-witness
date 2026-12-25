@@ -1,0 +1,22 @@
+# Reports the aggregate status of one witness to the Kuorun console. The
+# witness keeps signing when this unit fails.
+[Unit]
+Description=Kuorun status report %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/kuorun/%i.env
+LoadCredential=token:/etc/kuorun/%i.token
+ExecStart=/usr/local/bin/kuorun pulse %d/token
+TimeoutStartSec=20
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native

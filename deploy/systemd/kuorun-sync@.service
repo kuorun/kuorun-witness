@@ -1,0 +1,28 @@
+# Keeps the client limits of one witness like the reservations in the Kuorun
+# console. The witness renews them by itself and keeps the last ones when this
+# unit fails.
+[Unit]
+Description=Kuorun client limits %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=kuorun
+Group=kuorun
+EnvironmentFile=/etc/kuorun/%i.env
+LoadCredential=token:/etc/kuorun/%i.token
+StateDirectory=kuorun/%i/limits
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/kuorun sync %d/token /var/lib/kuorun/%i/limits
+TimeoutStartSec=30
+UMask=0077
+ProtectSystem=strict
+InaccessiblePaths=-/var/lib/kuorun/%i/keys -/var/lib/kuorun/%i/guard
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
